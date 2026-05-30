@@ -30,6 +30,16 @@ const favoritesEmpty = document.getElementById("favorites-empty");
 const fontPreviewList = document.getElementById("font-preview-list");
 const colorChipList = document.getElementById("color-chip-list");
 const dateFormatCards = document.getElementById("date-format-cards");
+const onlineStickerThemeTabs = document.getElementById("online-sticker-theme-tabs");
+const onlineStickerGallery = document.getElementById("online-sticker-gallery");
+const stickerProviderTabs = document.getElementById("sticker-provider-tabs");
+const stickerSearchInput = document.getElementById("sticker-search-input");
+const stickerSearchBtn = document.getElementById("sticker-search-btn");
+const stickerSearchSuggestions = document.getElementById("sticker-search-suggestions");
+const stickerSearchStatus = document.getElementById("sticker-search-status");
+const stickerSearchResults = document.getElementById("sticker-search-results");
+const stickerSearchPrevBtn = document.getElementById("sticker-search-prev");
+const stickerSearchNextBtn = document.getElementById("sticker-search-next");
 const pageThumbnailList = document.getElementById("page-thumbnail-list");
 const addPageBtn = document.getElementById("add-page-btn");
 const shareLinkInput = document.getElementById("share-link-input");
@@ -108,12 +118,18 @@ let guideHorizontal = null;
 const collapsedBlankGroups = new Set();
 let pendingEmojiInsert = "";
 let favoriteEmojis = [];
+let activeStickerTheme = "cute";
+let stickerSearchProvider = "klipy";
+let stickerSearchQuery = "";
+let stickerSearchPage = 1;
+let stickerSearchTotalPages = 0;
 let html2canvasPromise = null;
 let jsPdfPromise = null;
 let currentLanguage = "zh";
 let draggedPageIndex = null;
 let journalId = "";
 let remoteSaveSeq = 0;
+let pendingInsertCancelSeq = 0;
 let journalLoadedFromQuery = false;
 let missingJournalLink = false;
 try {
@@ -166,6 +182,24 @@ const i18n = {
     url_placeholder: "粘贴网页 URL（https://...）",
     insert_web_preview: "插入网页预览",
     insert_web_preview_loading: "抓取中...",
+    online_stickers: "网络贴纸",
+    online_stickers_hint: "按主题挑选，或搜索网络图片后一键使用。",
+    online_sticker_inserted: "已插入网络贴纸。",
+    online_sticker_load_fail: "网络贴纸加载失败，请换一张试试。",
+    sticker_theme_cute: "可爱",
+    sticker_theme_mood: "心情",
+    sticker_theme_food: "美食",
+    sticker_theme_travel: "旅行",
+    sticker_theme_ocean: "海洋",
+    sticker_theme_cartoon: "卡通",
+    sticker_search_placeholder: "搜索贴纸，例如：海绵宝宝 sticker",
+    sticker_search_button: "搜索",
+    sticker_searching: "正在搜索网络贴纸...",
+    sticker_search_empty: "没有找到合适的图片，试试换个关键词。",
+    sticker_search_failed: "搜索失败：{message}",
+    sticker_search_result_count: "找到 {count} 张，可直接点击使用。",
+    prev_results: "上一页",
+    next_results: "下一页",
     manual_image: "手动贴图",
     manual_image_hint: "也支持直接粘贴截图 `Cmd/Ctrl + V`。",
     image_placeholder: "粘贴图片 URL（https://...）",
@@ -332,6 +366,24 @@ const i18n = {
     url_placeholder: "Paste a page URL (https://...)",
     insert_web_preview: "Insert Web Preview",
     insert_web_preview_loading: "Fetching...",
+    online_stickers: "Online Stickers",
+    online_stickers_hint: "Pick by theme, or search the web and use an image in one click.",
+    online_sticker_inserted: "Online sticker inserted.",
+    online_sticker_load_fail: "Sticker failed to load. Try another one.",
+    sticker_theme_cute: "Cute",
+    sticker_theme_mood: "Mood",
+    sticker_theme_food: "Food",
+    sticker_theme_travel: "Travel",
+    sticker_theme_ocean: "Ocean",
+    sticker_theme_cartoon: "Cartoon",
+    sticker_search_placeholder: "Search stickers, e.g. SpongeBob sticker",
+    sticker_search_button: "Search",
+    sticker_searching: "Searching online stickers...",
+    sticker_search_empty: "No matching images found. Try another keyword.",
+    sticker_search_failed: "Search failed: {message}",
+    sticker_search_result_count: "Found {count} images. Click any result to use it.",
+    prev_results: "Previous",
+    next_results: "Next",
     manual_image: "Manual Image",
     manual_image_hint: "You can also paste screenshots with `Cmd/Ctrl + V`.",
     image_placeholder: "Paste an image URL (https://...)",
@@ -463,6 +515,57 @@ const tapes = [
   { id: "mint", nameKey: "tape_mint", color: "#a8d3bf", pattern: "dot" },
   { id: "peach", nameKey: "tape_peach", color: "#e1b2a6", pattern: "hatch" },
   { id: "sakura", nameKey: "tape_sakura", color: "#f1c7cf", pattern: "petal" },
+];
+
+function twemojiStickerUrl(codepoint) {
+  return `https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/svg/${codepoint}.svg`;
+}
+
+const ONLINE_STICKERS = [
+  { id: "sparkles", themes: ["cute", "mood"], label: { zh: "闪闪", en: "Sparkles" }, imageUrl: twemojiStickerUrl("2728") },
+  { id: "heart", themes: ["cute", "mood"], label: { zh: "爱心", en: "Heart" }, imageUrl: twemojiStickerUrl("1f496") },
+  { id: "ribbon", themes: ["cute"], label: { zh: "丝带", en: "Ribbon" }, imageUrl: twemojiStickerUrl("1f380") },
+  { id: "blossom", themes: ["cute"], label: { zh: "花朵", en: "Blossom" }, imageUrl: twemojiStickerUrl("1f338") },
+  { id: "bouquet", themes: ["cute"], label: { zh: "花束", en: "Bouquet" }, imageUrl: twemojiStickerUrl("1f490") },
+  { id: "rainbow", themes: ["cute", "mood"], label: { zh: "彩虹", en: "Rainbow" }, imageUrl: twemojiStickerUrl("1f308") },
+  { id: "moon", themes: ["mood"], label: { zh: "月亮", en: "Moon" }, imageUrl: twemojiStickerUrl("1f319") },
+  { id: "star", themes: ["mood"], label: { zh: "星星", en: "Star" }, imageUrl: twemojiStickerUrl("2b50") },
+  { id: "sun", themes: ["mood", "travel"], label: { zh: "太阳", en: "Sun" }, imageUrl: twemojiStickerUrl("2600") },
+  { id: "cloud", themes: ["mood"], label: { zh: "云朵", en: "Cloud" }, imageUrl: twemojiStickerUrl("2601") },
+  { id: "coffee", themes: ["food"], label: { zh: "咖啡", en: "Coffee" }, imageUrl: twemojiStickerUrl("2615") },
+  { id: "cake", themes: ["food"], label: { zh: "蛋糕", en: "Cake" }, imageUrl: twemojiStickerUrl("1f370") },
+  { id: "strawberry", themes: ["food"], label: { zh: "草莓", en: "Strawberry" }, imageUrl: twemojiStickerUrl("1f353") },
+  { id: "boba", themes: ["food"], label: { zh: "奶茶", en: "Boba" }, imageUrl: twemojiStickerUrl("1f9cb") },
+  { id: "pizza", themes: ["food"], label: { zh: "披萨", en: "Pizza" }, imageUrl: twemojiStickerUrl("1f355") },
+  { id: "camera", themes: ["travel"], label: { zh: "相机", en: "Camera" }, imageUrl: twemojiStickerUrl("1f4f7") },
+  { id: "airplane", themes: ["travel"], label: { zh: "飞机", en: "Airplane" }, imageUrl: twemojiStickerUrl("2708") },
+  { id: "map", themes: ["travel"], label: { zh: "地图", en: "Map" }, imageUrl: twemojiStickerUrl("1f5fa") },
+  { id: "luggage", themes: ["travel"], label: { zh: "行李箱", en: "Luggage" }, imageUrl: twemojiStickerUrl("1f9f3") },
+  { id: "shell", themes: ["ocean"], label: { zh: "贝壳", en: "Shell" }, imageUrl: twemojiStickerUrl("1f41a") },
+  { id: "wave", themes: ["ocean"], label: { zh: "浪花", en: "Wave" }, imageUrl: twemojiStickerUrl("1f30a") },
+  { id: "tropical-fish", themes: ["ocean"], label: { zh: "热带鱼", en: "Fish" }, imageUrl: twemojiStickerUrl("1f420") },
+  { id: "dolphin", themes: ["ocean"], label: { zh: "海豚", en: "Dolphin" }, imageUrl: twemojiStickerUrl("1f42c") },
+  { id: "tv", themes: ["cartoon"], label: { zh: "电视", en: "TV" }, imageUrl: twemojiStickerUrl("1f4fa") },
+  { id: "magic", themes: ["cartoon", "cute"], label: { zh: "魔法", en: "Magic" }, imageUrl: twemojiStickerUrl("1fa84") },
+  { id: "robot", themes: ["cartoon"], label: { zh: "机器人", en: "Robot" }, imageUrl: twemojiStickerUrl("1f916") },
+  { id: "envelope", themes: ["cute"], label: { zh: "信封", en: "Envelope" }, imageUrl: twemojiStickerUrl("1f48c") },
+];
+
+const STICKER_THEMES = [
+  { id: "cute", labelKey: "sticker_theme_cute" },
+  { id: "mood", labelKey: "sticker_theme_mood" },
+  { id: "food", labelKey: "sticker_theme_food" },
+  { id: "travel", labelKey: "sticker_theme_travel" },
+  { id: "ocean", labelKey: "sticker_theme_ocean" },
+  { id: "cartoon", labelKey: "sticker_theme_cartoon" },
+];
+
+const STICKER_SUGGESTION_RULES = [
+  { match: /海螺|贝壳|海星|海洋|海边|shell|conch|starfish|ocean|beach/i, zh: ["海螺贴纸", "贝壳贴纸", "海洋手账"], en: ["shell sticker", "conch sticker", "ocean journal"] },
+  { match: /海绵宝宝|天线宝宝|卡通|spongebob|teletubbies|cartoon/i, zh: ["海绵宝宝 sticker", "天线宝宝 sticker", "卡通贴纸 png"], en: ["SpongeBob sticker", "Teletubbies sticker", "cartoon sticker png"] },
+  { match: /美食|蛋糕|咖啡|食物|food|cake|coffee/i, zh: ["美食贴纸", "蛋糕手账", "咖啡贴纸"], en: ["food sticker", "cake journal", "coffee sticker"] },
+  { match: /旅行|旅游|机票|地图|travel|map|ticket/i, zh: ["旅行手账", "地图贴纸", "机票贴纸"], en: ["travel journal", "map sticker", "ticket sticker"] },
+  { match: /花|植物|樱花|flower|plant/i, zh: ["花朵贴纸", "植物手账", "樱花贴纸"], en: ["flower sticker", "plant journal", "sakura sticker"] },
 ];
 
 const colorPresets = ["#4f5a55", "#7f6a58", "#d36f57", "#cc9d64", "#6ca687", "#5e88b2", "#b780a6"];
@@ -1489,6 +1592,7 @@ function saveManualVersion() {
 
 function undoAction() {
   if (!historyStack.length) return;
+  pendingInsertCancelSeq += 1;
   redoStack.push(snapshotState());
   const prev = historyStack.pop();
   applySnapshot(prev);
@@ -1497,6 +1601,7 @@ function undoAction() {
 
 function redoAction() {
   if (!redoStack.length) return;
+  pendingInsertCancelSeq += 1;
   historyStack.push(snapshotState());
   const next = redoStack.pop();
   applySnapshot(next);
@@ -1519,7 +1624,7 @@ function updateLayerControls() {
   const cutoutEnabled = enabled && item?.type === "poster" && !item?.locked;
   if (bringFrontBtn) bringFrontBtn.disabled = !enabled;
   if (sendBackBtn) sendBackBtn.disabled = !enabled;
-  if (rotateTapeBtn) rotateTapeBtn.disabled = !enabled || item?.type !== "tape";
+  if (rotateTapeBtn) rotateTapeBtn.disabled = !enabled || item?.locked;
   if (removeBgBtn) removeBgBtn.disabled = !cutoutEnabled;
   if (toggleLockBtn) toggleLockBtn.disabled = !enabled;
   if (deleteItemBtn) deleteItemBtn.disabled = !enabled;
@@ -1866,8 +1971,10 @@ function addPage() {
   scheduleSave();
 }
 
-function addItem(rawItem) {
-  pushHistory();
+function addItem(rawItem, options = {}) {
+  if (options.history !== false) {
+    pushHistory();
+  }
   const item = normalizeItem(rawItem);
   pages[currentPage].push(item);
   appendItemNode(item);
@@ -2000,7 +2107,7 @@ function preloadImage(url) {
   });
 }
 
-async function addImageSticker(image) {
+async function addImageSticker(image, options = {}) {
   const rawUrl = image.image_url || "";
   const isDataUrl = rawUrl.startsWith("data:image/");
   const nextItem = {
@@ -2036,7 +2143,171 @@ async function addImageSticker(image) {
     nextItem.imageUrl = buildImageProxyUrl(rawUrl);
   }
 
-  addItem(nextItem);
+  addItem(nextItem, options);
+}
+
+function getOnlineStickerLabel(sticker) {
+  return sticker?.label?.[currentLanguage] || sticker?.label?.en || sticker?.id || t("image_title_fallback");
+}
+
+async function insertImageFromUrlWithFallback({ title, imageUrl, fallbackUrl = "" }) {
+  if (!imageUrl) return false;
+  const cancelSeq = pendingInsertCancelSeq;
+  pushHistory();
+  const proxied = buildImageProxyUrl(imageUrl);
+  try {
+    await preloadImage(proxied);
+    if (cancelSeq !== pendingInsertCancelSeq) return false;
+    await addImageSticker({
+      title: title || t("image_title_fallback"),
+      image_url: imageUrl,
+    }, { history: false });
+    return true;
+  } catch (_) {
+    if (!fallbackUrl || fallbackUrl === imageUrl) return false;
+  }
+  try {
+    await preloadImage(buildImageProxyUrl(fallbackUrl));
+    if (cancelSeq !== pendingInsertCancelSeq) return false;
+    await addImageSticker({
+      title: title || t("image_title_fallback"),
+      image_url: fallbackUrl,
+    }, { history: false });
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function insertOnlineSticker(sticker) {
+  const inserted = await insertImageFromUrlWithFallback({
+    title: getOnlineStickerLabel(sticker),
+    imageUrl: sticker?.imageUrl || "",
+  });
+  if (inserted) {
+    if (imageStatus) imageStatus.textContent = t("online_sticker_inserted");
+  } else {
+    if (imageStatus) imageStatus.textContent = t("online_sticker_load_fail");
+  }
+}
+
+async function fetchStickerSearch(query, page = 1) {
+  const endpoint = new URL("api/sticker-search", window.location.href);
+  endpoint.search = new URLSearchParams({ q: query, page: String(page), provider: stickerSearchProvider }).toString();
+  const response = await fetch(endpoint.toString());
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || !payload?.ok) {
+    throw new Error(payload?.error || `HTTP ${response.status}`);
+  }
+  return payload;
+}
+
+function renderStickerProviderTabs() {
+  if (!stickerProviderTabs) return;
+  stickerProviderTabs.querySelectorAll("[data-sticker-provider]").forEach((button) => {
+    const provider = button.dataset.stickerProvider || "klipy";
+    button.classList.toggle("is-active", provider === stickerSearchProvider);
+    button.setAttribute("aria-pressed", provider === stickerSearchProvider ? "true" : "false");
+  });
+}
+
+function renderStickerSearchResults(items = []) {
+  if (!stickerSearchResults) return;
+  stickerSearchResults.innerHTML = "";
+  items.forEach((item) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "online-sticker-card sticker-result-card";
+    button.setAttribute("aria-label", item.title || t("image_title_fallback"));
+
+    const image = document.createElement("img");
+    image.src = buildImageProxyUrl(item.thumbnail_url || item.image_url);
+    image.alt = "";
+    image.loading = "lazy";
+    image.draggable = false;
+
+    const label = document.createElement("span");
+    label.textContent = item.title || item.provider || t("image_title_fallback");
+
+    button.appendChild(image);
+    button.appendChild(label);
+    button.addEventListener("click", async () => {
+      const inserted = await insertImageFromUrlWithFallback({
+        title: item.title || t("image_title_fallback"),
+        imageUrl: item.image_url,
+        fallbackUrl: item.thumbnail_url,
+      });
+      if (stickerSearchStatus) {
+        stickerSearchStatus.textContent = inserted ? t("online_sticker_inserted") : t("online_sticker_load_fail");
+      }
+    });
+    stickerSearchResults.appendChild(button);
+  });
+}
+
+function updateStickerSearchPager() {
+  if (stickerSearchPrevBtn) stickerSearchPrevBtn.disabled = stickerSearchPage <= 1;
+  if (stickerSearchNextBtn) {
+    stickerSearchNextBtn.disabled = !stickerSearchQuery || stickerSearchTotalPages <= 0 || stickerSearchPage >= stickerSearchTotalPages;
+  }
+}
+
+function getStickerSearchSuggestions(query = "") {
+  const trimmed = String(query || "").trim();
+  const rule = STICKER_SUGGESTION_RULES.find((entry) => entry.match.test(trimmed));
+  if (rule) return rule[currentLanguage] || rule.en;
+  if (trimmed) {
+    return currentLanguage === "en"
+      ? [`${trimmed} sticker`, `${trimmed} journal`, `${trimmed} png`]
+      : [`${trimmed}贴纸`, `${trimmed}手账`, `${trimmed}免抠`];
+  }
+  return currentLanguage === "en"
+    ? ["shell sticker", "SpongeBob sticker", "cartoon sticker png"]
+    : ["海螺贴纸", "海绵宝宝 sticker", "卡通贴纸 png"];
+}
+
+function renderStickerSearchSuggestions(query = "") {
+  if (!stickerSearchSuggestions) return;
+  stickerSearchSuggestions.innerHTML = "";
+  getStickerSearchSuggestions(query).forEach((value) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "sticker-suggestion-btn";
+    button.textContent = value;
+    button.addEventListener("click", () => {
+      if (stickerSearchInput) stickerSearchInput.value = value;
+      renderStickerSearchSuggestions(value);
+      void runStickerSearch(1);
+    });
+    stickerSearchSuggestions.appendChild(button);
+  });
+}
+
+async function runStickerSearch(page = 1) {
+  const query = (stickerSearchInput?.value || stickerSearchQuery || "").trim();
+  if (!query) return;
+  stickerSearchQuery = query;
+  stickerSearchPage = Math.max(1, page);
+  stickerSearchTotalPages = 0;
+  if (stickerSearchBtn) stickerSearchBtn.disabled = true;
+  if (stickerSearchStatus) stickerSearchStatus.textContent = t("sticker_searching");
+  updateStickerSearchPager();
+  try {
+    const payload = await fetchStickerSearch(stickerSearchQuery, stickerSearchPage);
+    stickerSearchTotalPages = Number(payload.page_count || 0) || 0;
+    renderStickerSearchResults(payload.items || []);
+    if (stickerSearchStatus) {
+      stickerSearchStatus.textContent = (payload.items || []).length
+        ? t("sticker_search_result_count", { count: payload.items.length })
+        : t("sticker_search_empty");
+    }
+  } catch (error) {
+    renderStickerSearchResults([]);
+    if (stickerSearchStatus) stickerSearchStatus.textContent = t("sticker_search_failed", { message: error?.message || "Unknown error" });
+  } finally {
+    if (stickerSearchBtn) stickerSearchBtn.disabled = false;
+    updateStickerSearchPager();
+  }
 }
 
 async function insertManualImage() {
@@ -2883,11 +3154,15 @@ function sendSelectedToBack() {
   scheduleSave();
 }
 
-function rotateSelectedTape() {
+function rotateSelectedItem() {
   const item = getSelectedItem();
-  if (!item || item.type !== "tape" || !selectedNode) return;
+  if (!item || item.locked || !selectedNode) return;
   pushHistory();
-  item.rotation = item.rotation === 90 ? 0 : 90;
+  if (item.type === "tape") {
+    item.rotation = item.rotation === 90 ? 0 : 90;
+  } else {
+    item.rotation = ((Number(item.rotation) || 0) + 15) % 360;
+  }
   applyItemTransform(item, selectedNode);
   updateSelectionToolbar();
   scheduleSave();
@@ -3131,6 +3406,51 @@ function renderAssets() {
       tapeGallery.appendChild(button);
     });
   }
+
+  if (onlineStickerThemeTabs) {
+    onlineStickerThemeTabs.innerHTML = "";
+    STICKER_THEMES.forEach((theme) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "sticker-theme-btn";
+      button.classList.toggle("is-active", theme.id === activeStickerTheme);
+      button.textContent = t(theme.labelKey);
+      button.addEventListener("click", () => {
+        activeStickerTheme = theme.id;
+        renderAssets();
+      });
+      onlineStickerThemeTabs.appendChild(button);
+    });
+  }
+
+  if (onlineStickerGallery) {
+    onlineStickerGallery.innerHTML = "";
+    ONLINE_STICKERS.filter((sticker) => (sticker.themes || []).includes(activeStickerTheme)).forEach((sticker) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "online-sticker-card";
+      button.dataset.stickerId = sticker.id;
+      button.setAttribute("aria-label", getOnlineStickerLabel(sticker));
+
+      const image = document.createElement("img");
+      image.src = buildImageProxyUrl(sticker.imageUrl);
+      image.alt = "";
+      image.loading = "lazy";
+      image.draggable = false;
+
+      const label = document.createElement("span");
+      label.textContent = getOnlineStickerLabel(sticker);
+
+      button.appendChild(image);
+      button.appendChild(label);
+      button.addEventListener("click", () => {
+        void insertOnlineSticker(sticker);
+      });
+      onlineStickerGallery.appendChild(button);
+    });
+  }
+
+  renderStickerSearchSuggestions(stickerSearchInput?.value || stickerSearchQuery);
 
   if (fontPreviewList) {
     fontPreviewList.innerHTML = "";
@@ -3402,6 +3722,29 @@ function bindGlobalEvents() {
   }
   insertManualImageBtn.addEventListener("click", insertManualImage);
   if (insertUrlPreviewBtn) insertUrlPreviewBtn.addEventListener("click", () => void insertUrlPreview());
+  if (stickerProviderTabs) {
+    stickerProviderTabs.querySelectorAll("[data-sticker-provider]").forEach((button) => {
+      button.addEventListener("click", () => {
+        stickerSearchProvider = button.dataset.stickerProvider || "klipy";
+        stickerSearchPage = 1;
+        stickerSearchTotalPages = 0;
+        renderStickerProviderTabs();
+        updateStickerSearchPager();
+        if (stickerSearchQuery) void runStickerSearch(1);
+      });
+    });
+  }
+  if (stickerSearchBtn) stickerSearchBtn.addEventListener("click", () => void runStickerSearch(1));
+  if (stickerSearchPrevBtn) {
+    stickerSearchPrevBtn.addEventListener("click", () => {
+      if (stickerSearchPage > 1) void runStickerSearch(stickerSearchPage - 1);
+    });
+  }
+  if (stickerSearchNextBtn) {
+    stickerSearchNextBtn.addEventListener("click", () => {
+      void runStickerSearch(stickerSearchPage + 1);
+    });
+  }
   if (openEmojiSelectorBtn) openEmojiSelectorBtn.addEventListener("click", openEmojiSelector);
   if (insertEmojiStickerBtn) {
     insertEmojiStickerBtn.addEventListener("click", () => {
@@ -3452,7 +3795,7 @@ function bindGlobalEvents() {
 
   bringFrontBtn.addEventListener("click", bringSelectedToFront);
   sendBackBtn.addEventListener("click", sendSelectedToBack);
-  rotateTapeBtn.addEventListener("click", rotateSelectedTape);
+  rotateTapeBtn.addEventListener("click", rotateSelectedItem);
   removeBgBtn.addEventListener("click", () => {
     void removeBackgroundForSelected();
   });
@@ -3475,6 +3818,16 @@ function bindGlobalEvents() {
       insertManualImage();
     }
   });
+  if (stickerSearchInput) {
+    stickerSearchInput.addEventListener("input", () => {
+      renderStickerSearchSuggestions(stickerSearchInput.value);
+    });
+    stickerSearchInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        void runStickerSearch(1);
+      }
+    });
+  }
   if (urlPreviewInput) {
     urlPreviewInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
@@ -3618,6 +3971,8 @@ async function init() {
   }
   initPageLayers();
   renderAssets();
+  renderStickerProviderTabs();
+  updateStickerSearchPager();
   activatePanelTab("materials");
   bindGlobalEvents();
   updateHistoryButtons();

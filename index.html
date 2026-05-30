@@ -124,6 +124,32 @@
 
         <section class="panel-section" data-panel="images">
           <section class="group">
+            <div class="section-head">
+              <h2 data-i18n="online_stickers">Online Stickers</h2>
+            </div>
+            <div class="mini-note" data-i18n="online_stickers_hint">Pick a sticker and place it on the page.</div>
+            <div id="online-sticker-theme-tabs" class="sticker-theme-tabs" aria-label="Sticker themes"></div>
+            <div id="online-sticker-gallery" class="online-sticker-grid"></div>
+            <div class="sticker-search-box">
+              <div id="sticker-provider-tabs" class="sticker-theme-tabs" aria-label="Sticker source">
+                <button class="sticker-theme-btn is-active" type="button" data-sticker-provider="klipy">KLIPY</button>
+                <button class="sticker-theme-btn" type="button" data-sticker-provider="apihz">APIHZ</button>
+              </div>
+              <div class="sticker-search-row">
+                <input id="sticker-search-input" class="paper-input" type="search" placeholder="Search stickers" data-i18n-placeholder="sticker_search_placeholder" />
+                <button id="sticker-search-btn" class="btn" type="button" data-i18n="sticker_search_button">Search</button>
+              </div>
+              <div id="sticker-search-suggestions" class="sticker-suggestion-row"></div>
+              <p id="sticker-search-status" class="hint poster-status"></p>
+              <div id="sticker-search-results" class="online-sticker-grid sticker-search-results"></div>
+              <div class="sticker-page-controls">
+                <button id="sticker-search-prev" class="btn soft" type="button" data-i18n="prev_results">Previous</button>
+                <button id="sticker-search-next" class="btn soft" type="button" data-i18n="next_results">Next</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="group">
             <h2 data-i18n="web_preview">网页预览</h2>
             <div class="mini-note" data-i18n="web_preview_hint">收藏网址时，会自动做成小预览卡。</div>
             <div class="stack">

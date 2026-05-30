@@ -689,6 +689,107 @@ h1 {
   line-height: 1.2;
 }
 
+.online-sticker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sticker-theme-tabs,
+.sticker-suggestion-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.sticker-theme-btn,
+.sticker-suggestion-btn {
+  border: 1px solid #ead7c0;
+  border-radius: 999px;
+  padding: 6px 9px;
+  background: rgba(255, 250, 241, 0.78);
+  color: #746956;
+  font-family: inherit;
+  font-size: 0.76rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sticker-theme-btn.is-active {
+  border-color: #dcae80;
+  background: linear-gradient(180deg, #fff9ee, #ffe9cb);
+  color: #5d594f;
+  box-shadow: 0 6px 12px rgba(208, 174, 132, 0.18);
+}
+
+.sticker-search-box {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(218, 191, 158, 0.76);
+}
+
+.sticker-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.sticker-search-results {
+  margin-top: 8px;
+}
+
+.sticker-page-controls {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sticker-page-controls .btn {
+  flex: 1;
+}
+
+.online-sticker-card {
+  min-width: 0;
+  border: 1px solid #ead7c0;
+  border-radius: 14px;
+  padding: 8px 6px 7px;
+  background: rgba(255, 251, 243, 0.9);
+  color: #635d52;
+  font-family: inherit;
+  font-size: 0.72rem;
+  line-height: 1.1;
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease;
+}
+
+.online-sticker-card:hover {
+  transform: translateY(-1px);
+  border-color: #dfc1a0;
+  box-shadow: 0 8px 16px rgba(192, 154, 110, 0.16);
+}
+
+.online-sticker-card img {
+  display: block;
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+  margin: 0 auto 6px;
+}
+
+.sticker-result-card img {
+  width: 54px;
+  height: 54px;
+  border-radius: 10px;
+}
+
+.online-sticker-card span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .chip-row {
   display: flex;
   gap: 8px;
@@ -1614,6 +1715,10 @@ h1 {
     grid-template-columns: 1fr 1fr;
   }
 
+  .online-sticker-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .date-grid {
     grid-template-columns: 1fr 1fr;
   }
@@ -1759,13 +1864,18 @@ h1 {
 
   .tape-grid,
   .font-grid,
-  .date-grid {
+  .date-grid,
+  .online-sticker-grid {
     grid-template-columns: 1fr;
   }
 
   .emoji-modal-head,
   .emoji-insert-mode {
     flex-wrap: wrap;
+  }
+
+  .sticker-search-row {
+    grid-template-columns: 1fr;
   }
 
   #emoji-picker {

@@ -1,10 +1,11 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 from __future__ import annotations
 
 import json
 import os
 import re
 import socket
+import ssl
 import ipaddress
 import sqlite3
 import base64
@@ -13,7 +14,7 @@ import hmac
 from html import unescape
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
@@ -45,6 +46,14 @@ DB_PATH = ROOT / "journal_app.db"
 JOURNAL_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
+KLIPY_API_KEY = os.environ.get("KLIPY_API_KEY", "").strip()
+KLIPY_CUSTOMER_ID = os.environ.get("KLIPY_CUSTOMER_ID", "journal-app-local").strip() or "journal-app-local"
+KLIPY_LOCALE = os.environ.get("KLIPY_LOCALE", "en_US").strip() or "en_US"
+APIHZ_ID = os.environ.get("APIHZ_ID", "88888888").strip() or "88888888"
+APIHZ_KEY = os.environ.get("APIHZ_KEY", "88888888").strip() or "88888888"
+STICKER_TRANSLATION_PROVIDER = os.environ.get("STICKER_TRANSLATION_PROVIDER", "mymemory").strip().lower()
+MYMEMORY_EMAIL = os.environ.get("MYMEMORY_EMAIL", "").strip()
+TRANSLATION_CACHE: dict[str, str] = {}
 
 
 def db_connect() -> sqlite3.Connection:
@@ -138,12 +147,13 @@ def list_journals(limit: int = 100) -> list[dict]:
     return items
 
 
-def fetch_binary(url: str, timeout: int = 10, headers: dict[str, str] | None = None) -> tuple[bytes, str]:
+def fetch_binary(url: str, timeout: int = 10, headers: dict[str, str] | None = None, verify_ssl: bool = True) -> tuple[bytes, str]:
     req_headers = {"User-Agent": "journal-app/1.0", "Accept": "image/*,*/*;q=0.8"}
     if headers:
         req_headers.update(headers)
     req = Request(url, headers=req_headers)
-    with urlopen(req, timeout=timeout) as resp:  # nosec B310
+    context = None if verify_ssl else ssl._create_unverified_context()
+    with urlopen(req, timeout=timeout, context=context) as resp:  # nosec B310
         data = resp.read()
         content_type = resp.headers.get("Content-Type", "application/octet-stream")
         return data, content_type
@@ -162,6 +172,406 @@ def fetch_text(url: str, timeout: int = 10, headers: dict[str, str] | None = Non
         charset = resp.headers.get_content_charset() or "utf-8"
         data = resp.read(900_000)
         return data.decode(charset, errors="replace"), content_type
+
+
+def fetch_json(url: str, timeout: int = 10) -> dict:
+    req = Request(
+        url,
+        headers={
+            "User-Agent": "journal-app/1.0",
+            "Accept": "application/json",
+        },
+    )
+    with urlopen(req, timeout=timeout) as resp:  # nosec B310
+        charset = resp.headers.get_content_charset() or "utf-8"
+        data = resp.read(900_000)
+        payload = json.loads(data.decode(charset, errors="replace"))
+        return payload if isinstance(payload, dict) else {}
+
+
+def normalize_sticker_query(query: str) -> str:
+    normalized = re.sub(r"\s+", " ", query or "").strip()
+    lowered = normalized.lower()
+    aliases = {
+        "海绵宝宝": "SpongeBob sticker",
+        "海綿寶寶": "SpongeBob sticker",
+        "天线宝宝": "Teletubbies sticker",
+        "天線寶寶": "Teletubbies sticker",
+    }
+    for key, value in aliases.items():
+        if key in normalized:
+            extra = lowered.replace(key.lower(), "").replace("sticker", "").replace("贴纸", "").strip()
+            return f"{value} {extra}".strip()
+    return normalized
+
+
+KLIPY_QUERY_TRANSLATIONS = [
+    (re.compile(r"海螺|贝壳|貝殼|螺", re.IGNORECASE), "conch shell"),
+    (re.compile(r"海星", re.IGNORECASE), "starfish"),
+    (re.compile(r"海洋|大海|海边|海邊|沙滩|沙灘", re.IGNORECASE), "ocean beach"),
+    (re.compile(r"海绵宝宝|海綿寶寶|spongebob", re.IGNORECASE), "SpongeBob"),
+    (re.compile(r"天线宝宝|天線寶寶|teletubbies", re.IGNORECASE), "Teletubbies"),
+    (re.compile(r"卡通|动漫|動畫|动画|cartoon", re.IGNORECASE), "cartoon"),
+    (re.compile(r"可爱|可愛|萌|cute", re.IGNORECASE), "cute"),
+    (re.compile(r"心情|表情|mood", re.IGNORECASE), "mood emoji"),
+    (re.compile(r"开心|開心|高兴|快樂|快乐|happy", re.IGNORECASE), "happy"),
+    (re.compile(r"难过|難過|伤心|傷心|sad", re.IGNORECASE), "sad"),
+    (re.compile(r"生气|生氣|angry", re.IGNORECASE), "angry"),
+    (re.compile(r"晚安|睡觉|睡覺|困|good night|sleep", re.IGNORECASE), "sleepy good night"),
+    (re.compile(r"早安|早上好|good morning", re.IGNORECASE), "good morning"),
+    (re.compile(r"咖啡|coffee", re.IGNORECASE), "coffee"),
+    (re.compile(r"奶茶|珍珠奶茶|boba|bubble tea", re.IGNORECASE), "boba bubble tea"),
+    (re.compile(r"蛋糕|甜点|甜點|cake|dessert", re.IGNORECASE), "cake dessert"),
+    (re.compile(r"美食|食物|food", re.IGNORECASE), "food"),
+    (re.compile(r"花|花朵|樱花|櫻花|flower|sakura", re.IGNORECASE), "flower sakura"),
+    (re.compile(r"植物|叶子|葉子|plant|leaf", re.IGNORECASE), "plant leaf"),
+    (re.compile(r"旅行|旅游|旅遊|地图|地圖|机票|機票|travel|map|ticket", re.IGNORECASE), "travel map ticket"),
+    (re.compile(r"猫|貓|cat", re.IGNORECASE), "cat"),
+    (re.compile(r"狗|dog", re.IGNORECASE), "dog"),
+    (re.compile(r"兔|兔子|rabbit|bunny", re.IGNORECASE), "bunny rabbit"),
+    (re.compile(r"熊|bear", re.IGNORECASE), "bear"),
+    (re.compile(r"企鹅|企鵝|penguin", re.IGNORECASE), "penguin"),
+    (re.compile(r"星星|闪闪|閃閃|sparkle|star", re.IGNORECASE), "sparkle star"),
+    (re.compile(r"爱心|愛心|心|heart|love", re.IGNORECASE), "heart love"),
+    (re.compile(r"贴纸|貼紙|sticker", re.IGNORECASE), "sticker"),
+    (re.compile(r"手账|手帳|journal|diary", re.IGNORECASE), "journal sticker"),
+]
+
+
+def translate_klipy_query(query: str) -> str:
+    normalized = normalize_sticker_query(query)
+    if not re.search(r"[\u4e00-\u9fff]", normalized):
+        return normalized
+    translated = []
+    for pattern, phrase in KLIPY_QUERY_TRANSLATIONS:
+        if pattern.search(normalized):
+            translated.extend(phrase.split())
+    ascii_tail = re.sub(r"[^\x00-\x7f]+", " ", normalized)
+    ascii_tail = re.sub(r"\s+", " ", ascii_tail).strip()
+    if ascii_tail:
+        translated.extend(ascii_tail.split())
+    if "sticker" not in [word.lower() for word in translated]:
+        translated.append("sticker")
+    if not translated:
+        translated = ["cute", "sticker"]
+    deduped = []
+    seen = set()
+    for word in translated:
+        key = word.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(word)
+    return " ".join(deduped)
+
+
+def has_cjk_text(value: str) -> bool:
+    return bool(re.search(r"[\u4e00-\u9fff]", value or ""))
+
+
+def clean_translated_sticker_query(value: str) -> str:
+    cleaned = clean_inline_text(value)
+    cleaned = re.sub(r"[^\w\s-]", " ", cleaned, flags=re.UNICODE)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return ""
+    words = cleaned.lower().split()
+    if "sticker" not in words and "stickers" not in words:
+        cleaned = f"{cleaned} sticker"
+    return cleaned[:120]
+
+
+def translate_sticker_query_online(query: str) -> str:
+    normalized = normalize_sticker_query(query)
+    if not normalized or not has_cjk_text(normalized) or STICKER_TRANSLATION_PROVIDER in {"", "none", "off", "false"}:
+        return ""
+    cached = TRANSLATION_CACHE.get(normalized)
+    if cached:
+        return cached
+    if STICKER_TRANSLATION_PROVIDER != "mymemory":
+        return ""
+    params = {
+        "q": normalized,
+        "langpair": "zh-CN|en",
+    }
+    if MYMEMORY_EMAIL:
+        params["de"] = MYMEMORY_EMAIL
+    payload = fetch_json(f"https://api.mymemory.translated.net/get?{urlencode(params)}", timeout=8)
+    translated = ""
+    response_data = payload.get("responseData")
+    if isinstance(response_data, dict):
+        translated = str(response_data.get("translatedText") or "")
+    translated = clean_translated_sticker_query(translated)
+    if translated and "mymemory warning" not in translated.lower() and "quota" not in translated.lower():
+        TRANSLATION_CACHE[normalized] = translated
+        return translated
+    return ""
+
+
+def translate_sticker_query_for_klipy(query: str) -> str:
+    online = translate_sticker_query_online(query)
+    if online:
+        return online
+    return translate_klipy_query(query)
+
+
+def search_openverse_stickers(query: str, page: int = 1, page_size: int = 16) -> dict:
+    query = normalize_sticker_query(query)
+    params = urlencode(
+        {
+            "q": query,
+            "page": max(1, page),
+            "page_size": max(1, min(page_size, 30)),
+            "mature": "false",
+        }
+    )
+    payload = fetch_json(f"https://api.openverse.org/v1/images?{params}", timeout=12)
+    items = []
+    for result in payload.get("results", []):
+        if not isinstance(result, dict) or result.get("mature"):
+            continue
+        image_url = str(result.get("url") or "").strip()
+        thumbnail_url = str(result.get("thumbnail") or image_url).strip()
+        if not image_url or not thumbnail_url:
+            continue
+        try:
+            parsed_image = urlparse(image_url)
+            parsed_thumb = urlparse(thumbnail_url)
+        except Exception:
+            continue
+        if parsed_image.scheme not in {"http", "https"} or parsed_thumb.scheme not in {"http", "https"}:
+            continue
+        title = clean_inline_text(str(result.get("title") or "Online sticker"))
+        items.append(
+            {
+                "title": title[:100],
+                "image_url": image_url,
+                "thumbnail_url": thumbnail_url,
+                "provider": str(result.get("provider") or ""),
+                "license": str(result.get("license") or ""),
+                "source_url": str(result.get("foreign_landing_url") or ""),
+            }
+        )
+    return {
+        "items": items,
+        "page": int(payload.get("page") or page),
+        "page_count": int(payload.get("page_count") or 0),
+        "result_count": int(payload.get("result_count") or 0),
+    }
+
+
+def klipy_media_url(value) -> str:
+    if isinstance(value, str) and value.startswith(("http://", "https://")):
+        return value
+    if isinstance(value, dict):
+        for key in ("url", "webp", "gif", "mp4", "src"):
+            url = klipy_media_url(value.get(key))
+            if url:
+                return url
+    return ""
+
+
+def klipy_file_url(file_data, size_order=("md", "hd", "sm"), format_order=("png", "webp", "gif")) -> str:
+    if not isinstance(file_data, dict):
+        return ""
+    for size in size_order:
+        size_data = file_data.get(size)
+        if not isinstance(size_data, dict):
+            continue
+        for fmt in format_order:
+            url = klipy_media_url(size_data.get(fmt))
+            if url:
+                return url
+    return ""
+
+
+def normalize_klipy_item(raw) -> dict[str, str] | None:
+    if not isinstance(raw, dict):
+        return None
+    title = clean_inline_text(str(raw.get("title") or raw.get("name") or raw.get("slug") or "KLIPY sticker"))
+    media = raw.get("media") if isinstance(raw.get("media"), dict) else {}
+    images = raw.get("images") if isinstance(raw.get("images"), dict) else {}
+    formats = raw.get("formats") if isinstance(raw.get("formats"), dict) else {}
+    file_data = raw.get("file") if isinstance(raw.get("file"), dict) else {}
+    thumbnail_url = (
+        klipy_media_url(raw.get("thumbnail"))
+        or klipy_media_url(raw.get("tinygif"))
+        or klipy_media_url(raw.get("preview"))
+        or klipy_media_url(media.get("tinygif"))
+        or klipy_media_url(media.get("preview"))
+        or klipy_media_url(images.get("fixed_width_small"))
+        or klipy_media_url(formats.get("tinygif"))
+        or klipy_file_url(file_data, size_order=("sm", "md", "hd"), format_order=("png", "webp", "gif"))
+    )
+    image_url = (
+        klipy_media_url(raw.get("url"))
+        or klipy_media_url(raw.get("gif"))
+        or klipy_media_url(raw.get("webp"))
+        or klipy_media_url(media.get("gif"))
+        or klipy_media_url(media.get("webp"))
+        or klipy_media_url(images.get("original"))
+        or klipy_media_url(formats.get("gif"))
+        or klipy_file_url(file_data, size_order=("md", "hd", "sm"), format_order=("png", "webp", "gif"))
+        or thumbnail_url
+    )
+    if not image_url:
+        return None
+    return {
+        "title": title[:100],
+        "image_url": image_url,
+        "thumbnail_url": thumbnail_url or image_url,
+        "provider": "KLIPY",
+        "license": "",
+        "source_url": str(raw.get("share_url") or (f"https://klipy.com/sticker/{raw.get('slug')}" if raw.get("slug") else "") or "https://klipy.com/"),
+    }
+
+
+def klipy_results_from_payload(payload: dict) -> list:
+    candidates = [
+        payload.get("data"),
+        payload.get("results"),
+        payload.get("items"),
+    ]
+    if isinstance(payload.get("data"), dict):
+        candidates.extend(
+            [
+                payload["data"].get("data"),
+                payload["data"].get("results"),
+                payload["data"].get("items"),
+            ]
+        )
+    for candidate in candidates:
+        if isinstance(candidate, list):
+            return candidate
+    return []
+
+
+def search_klipy_stickers(query: str, page: int = 1, page_size: int = 16) -> dict:
+    if not KLIPY_API_KEY:
+        raise RuntimeError("Set KLIPY_API_KEY in .env to enable KLIPY sticker search")
+    page = max(1, page)
+    page_size = max(1, min(page_size, 30))
+    translated_query = translate_sticker_query_for_klipy(query)
+    params = urlencode(
+        {
+            "q": translated_query,
+            "customer_id": KLIPY_CUSTOMER_ID,
+            "locale": KLIPY_LOCALE,
+            "page": page,
+            "per_page": page_size,
+        }
+    )
+    url = f"https://api.klipy.co/api/v1/{KLIPY_API_KEY}/stickers/search?{params}"
+    payload = fetch_json(url, timeout=12)
+    items = []
+    for raw_item in klipy_results_from_payload(payload):
+        item = normalize_klipy_item(raw_item)
+        if item:
+            items.append(item)
+    total = payload.get("total") or payload.get("total_count") or payload.get("result_count") or 0
+    if isinstance(payload.get("data"), dict):
+        total = total or payload["data"].get("total") or payload["data"].get("total_count") or 0
+    page_count = int(total) // page_size + (1 if int(total or 0) % page_size else 0) if str(total).isdigit() else 0
+    return {
+        "items": items,
+        "page": page,
+        "page_count": page_count or (page + 1 if len(items) >= page_size else page),
+        "result_count": int(total or len(items)),
+        "source": "klipy",
+        "source_url": "https://klipy.com/",
+        "translated_query": translated_query,
+    }
+
+
+def apihz_results_from_payload(payload: dict) -> list:
+    candidates = [
+        payload.get("data"),
+        payload.get("res"),
+        payload.get("result"),
+        payload.get("list"),
+    ]
+    for candidate in candidates:
+        if isinstance(candidate, list):
+            return candidate
+        if isinstance(candidate, dict):
+            for key in ("data", "list", "items", "res"):
+                nested = candidate.get(key)
+                if isinstance(nested, list):
+                    return nested
+    return []
+
+
+def normalize_apihz_item(raw) -> dict[str, str] | None:
+    title = "APIHZ sticker"
+    image_url = ""
+    source_url = "https://www.apihz.cn/"
+    if isinstance(raw, str):
+        image_url = raw.strip()
+    elif isinstance(raw, dict):
+        title = clean_inline_text(
+            str(raw.get("title") or raw.get("name") or raw.get("text") or raw.get("desc") or "APIHZ sticker")
+        )
+        for key in ("img", "image", "url", "pic", "pic_url", "thumb", "thumbnail", "image_url"):
+            value = str(raw.get(key) or "").strip()
+            if value.startswith(("http://", "https://")):
+                image_url = value
+                break
+        source_url = str(raw.get("source_url") or raw.get("source") or source_url)
+    if not image_url.startswith(("http://", "https://")):
+        return None
+    return {
+        "title": title[:100],
+        "image_url": image_url,
+        "thumbnail_url": image_url,
+        "provider": "APIHZ",
+        "license": "",
+        "source_url": source_url,
+    }
+
+
+def search_apihz_stickers(query: str, page: int = 1, page_size: int = 16) -> dict:
+    page = max(1, page)
+    page_size = max(1, min(page_size, 30))
+    params = urlencode(
+        {
+            "id": APIHZ_ID,
+            "key": APIHZ_KEY,
+            "type": "2",
+            "words": normalize_sticker_query(query),
+            "page": page,
+            "limit": page_size,
+        }
+    )
+    # The HTTPS endpoint currently fails certificate verification on some Windows Python installs.
+    url = f"http://cn.apihz.cn/api/img/apihzbqb.php?{params}"
+    payload = fetch_json(url, timeout=12)
+    code = str(payload.get("code") or "")
+    if code and code not in {"1", "200", "2000"}:
+        raise RuntimeError(clean_inline_text(str(payload.get("msg") or f"APIHZ returned code {code}")))
+    items = []
+    for raw_item in apihz_results_from_payload(payload):
+        item = normalize_apihz_item(raw_item)
+        if item:
+            items.append(item)
+    total = payload.get("total") or payload.get("count") or len(items)
+    try:
+        total_int = int(total or len(items))
+    except (TypeError, ValueError):
+        total_int = len(items)
+    try:
+        page_count = int(payload.get("maxpage") or 0)
+    except (TypeError, ValueError):
+        page_count = 0
+    if not page_count:
+        page_count = max(1, (total_int + page_size - 1) // page_size) if total_int else 0
+    return {
+        "items": items,
+        "page": page,
+        "page_count": page_count or (page + 1 if len(items) >= page_size else page),
+        "result_count": total_int,
+        "source": "apihz",
+        "source_url": "https://www.apihz.cn/",
+    }
 
 
 def is_disallowed_host(hostname: str | None) -> bool:
@@ -183,6 +593,9 @@ def is_disallowed_host(hostname: str | None) -> bool:
         if ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved or ip.is_multicast:
             return True
     return False
+
+
+SSL_VERIFY_FALLBACK_IMAGE_HOSTS = {"res.apihz.cn"}
 
 
 META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
@@ -361,6 +774,30 @@ class JournalHandler(SimpleHTTPRequestHandler):
                 self._send_json({"error": f"url preview failed: {exc}"}, status=502)
             return
 
+        if parsed.path == "/api/sticker-search" or parsed.path.endswith("/api/sticker-search"):
+            params = parse_qs(parsed.query)
+            query = (params.get("q", [""])[0] or "").strip()
+            provider = (params.get("provider", ["klipy"])[0] or "klipy").strip().lower()
+            if not query:
+                self._send_json({"error": "Missing q parameter"}, status=400)
+                return
+            try:
+                page = max(1, int((params.get("page", ["1"])[0] or "1")))
+            except ValueError:
+                page = 1
+            try:
+                if provider == "klipy":
+                    results = search_klipy_stickers(query, page=page)
+                elif provider == "apihz":
+                    results = search_apihz_stickers(query, page=page)
+                else:
+                    self._send_json({"error": "Unsupported sticker provider"}, status=400)
+                    return
+                self._send_json({"ok": True, "query": query, "provider": provider, **results})
+            except Exception as exc:
+                self._send_json({"error": f"sticker search failed: {exc}"}, status=502)
+            return
+
         if parsed.path == "/api/image-proxy" or parsed.path.endswith("/api/image-proxy"):
             params = parse_qs(parsed.query)
             raw_url = (params.get("url", [""])[0] or "").strip()
@@ -376,7 +813,8 @@ class JournalHandler(SimpleHTTPRequestHandler):
                     self._send_json({"error": "Local addresses are not allowed"}, status=400)
                     return
                 referer_base = f"{target.scheme}://{target.netloc}/"
-                data, content_type = fetch_binary(raw_url, headers={"Referer": referer_base})
+                verify_ssl = (target.hostname or "").lower() not in SSL_VERIFY_FALLBACK_IMAGE_HOSTS
+                data, content_type = fetch_binary(raw_url, headers={"Referer": referer_base}, verify_ssl=verify_ssl)
                 self.send_response(200)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(data)))
