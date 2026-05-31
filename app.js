@@ -808,7 +808,12 @@ function normalizeItem(raw) {
   if (item.type === "poster" && typeof item.width !== "number") item.width = 128;
   if (item.type === "poster" && typeof item.imageRef !== "string") item.imageRef = "";
   if (item.type === "poster" && typeof item.cutout !== "boolean") item.cutout = false;
+  if (item.type === "poster" && typeof item.stickerAsset !== "boolean") item.stickerAsset = false;
   if (item.type === "poster" && !item.originalImageUrl && item.imageUrl) item.originalImageUrl = item.imageUrl;
+  if (item.type === "poster" && !item.stickerAsset) {
+    const source = `${item.originalImageUrl || ""} ${item.imageUrl || ""}`;
+    item.stickerAsset = /static\.klipy\.com|res\.apihz\.cn|twemoji/i.test(source);
+  }
   if (item.type === "text") {
     const defaults = defaultTextStyle();
     item.fontFamily = typeof item.fontFamily === "string" ? item.fontFamily : defaults.fontFamily;
@@ -907,6 +912,15 @@ function getCurrentLayer() {
   return pageLayers[currentPage] || pageEl;
 }
 
+function removeDetachedPageLayers() {
+  const activeLayers = new Set(pageLayers);
+  Array.from(pageEl.children).forEach((child) => {
+    if (child.classList?.contains("page-layer") && !activeLayers.has(child)) {
+      child.remove();
+    }
+  });
+}
+
 function setAllLayersDirty() {
   for (let i = 0; i < pageLayerDirty.length; i += 1) {
     pageLayerDirty[i] = true;
@@ -914,6 +928,7 @@ function setAllLayersDirty() {
 }
 
 function initPageLayers() {
+  removeDetachedPageLayers();
   pageLayers.forEach((layer, idx) => {
     layer.classList.toggle("is-active", idx === currentPage);
     if (!layer.dataset.bound) {
@@ -1267,7 +1282,7 @@ async function compressImageBlob(blob, maxSide = 1280, quality = 0.84) {
 }
 
 function clonePages(srcPages) {
-  return srcPages.map((page) => page.map((item) => ({ ...item })));
+  return srcPages.map((page) => page.map((item) => JSON.parse(JSON.stringify(item))));
 }
 
 function snapshotState() {
@@ -1275,6 +1290,15 @@ function snapshotState() {
     pages: clonePages(pages),
     currentPage,
   };
+}
+
+function snapshotsEqual(a, b) {
+  if (!a || !b) return false;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch (_) {
+    return false;
+  }
 }
 
 function countAllItems() {
@@ -1433,6 +1457,12 @@ function maybeCaptureAutoVersion() {
 }
 
 function replacePages(nextPages) {
+  pageLayers.forEach((layer) => {
+    if (layer.parentNode === pageEl) {
+      layer.remove();
+    }
+  });
+  removeDetachedPageLayers();
   pages.splice(0, pages.length);
   pageLayers.splice(0, pageLayers.length);
   pageLayerDirty.splice(0, pageLayerDirty.length);
@@ -1567,7 +1597,7 @@ function applySnapshot(snapshot) {
   replacePages(snapshot.pages || []);
   currentPage = clamp(Number(snapshot.currentPage || 0), 0, getPageCount() - 1);
   clearSelection();
-  renderPage();
+  renderPage(null, true);
   scheduleSave(0);
 }
 
@@ -1580,7 +1610,7 @@ function restoreSelectedVersion() {
   replacePages(entry.snapshot.pages || []);
   currentPage = clamp(Number(entry.snapshot.currentPage || 0), 0, getPageCount() - 1);
   clearSelection();
-  renderPage();
+  renderPage(null, true);
   scheduleSave(0);
   markSavedStatus(t("saved_version_restored", { time: formatVersionTime(entry.createdAt) }));
 }
@@ -1593,9 +1623,13 @@ function saveManualVersion() {
 function undoAction() {
   if (!historyStack.length) return;
   pendingInsertCancelSeq += 1;
-  redoStack.push(snapshotState());
-  const prev = historyStack.pop();
-  applySnapshot(prev);
+  const current = snapshotState();
+  redoStack.push(current);
+  let previous = historyStack.pop();
+  while (previous && snapshotsEqual(previous, current) && historyStack.length) {
+    previous = historyStack.pop();
+  }
+  applySnapshot(previous);
   updateHistoryButtons();
 }
 
@@ -1980,6 +2014,7 @@ function addItem(rawItem, options = {}) {
   appendItemNode(item);
   renderPageThumbnailList();
   scheduleSave();
+  return item;
 }
 
 function addTape(tape) {
@@ -2118,6 +2153,7 @@ async function addImageSticker(image, options = {}) {
     imageUrl: "",
     imageRef: "",
     cutout: false,
+    stickerAsset: Boolean(options.stickerAsset),
     originalImageUrl: rawUrl,
     x: 120,
     y: 120,
@@ -2143,7 +2179,7 @@ async function addImageSticker(image, options = {}) {
     nextItem.imageUrl = buildImageProxyUrl(rawUrl);
   }
 
-  addItem(nextItem, options);
+  return addItem(nextItem, options);
 }
 
 function getOnlineStickerLabel(sticker) {
@@ -2161,7 +2197,7 @@ async function insertImageFromUrlWithFallback({ title, imageUrl, fallbackUrl = "
     await addImageSticker({
       title: title || t("image_title_fallback"),
       image_url: imageUrl,
-    }, { history: false });
+    }, { history: false, stickerAsset: true });
     return true;
   } catch (_) {
     if (!fallbackUrl || fallbackUrl === imageUrl) return false;
@@ -2172,7 +2208,7 @@ async function insertImageFromUrlWithFallback({ title, imageUrl, fallbackUrl = "
     await addImageSticker({
       title: title || t("image_title_fallback"),
       image_url: fallbackUrl,
-    }, { history: false });
+    }, { history: false, stickerAsset: true });
     return true;
   } catch (_) {
     return false;
@@ -2476,7 +2512,7 @@ async function handleClipboardPaste(event) {
 
 function applyItemTransform(item, node) {
   const scale = clamp(item.scale || 1, 0.4, 3);
-  const rotation = item.type === "tape" ? (item.rotation || 0) : 0;
+  const rotation = (item.type === "tape" || item.type === "poster") ? (item.rotation || 0) : 0;
   item.scale = scale;
   node.style.transform = `scale(${scale}) rotate(${rotation}deg)`;
 }
@@ -2599,7 +2635,6 @@ function bindItemDrag(node, item) {
     event.preventDefault();
     setSelectedNode(node);
     if (item.locked) return;
-    pushHistory();
 
     const rect = pageEl.getBoundingClientRect();
     const nodeRect = node.getBoundingClientRect();
@@ -2607,6 +2642,9 @@ function bindItemDrag(node, item) {
     const offsetY = event.clientY - nodeRect.top;
     const itemWidth = nodeRect.width;
     const itemHeight = nodeRect.height;
+    const startX = item.x;
+    const startY = item.y;
+    const beforeSnap = snapshotState();
 
     const onMove = (moveEvent) => {
       const rawX = clamp(
@@ -2631,6 +2669,12 @@ function bindItemDrag(node, item) {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       hideGuides();
+      if (Math.abs(item.x - startX) > 0.5 || Math.abs(item.y - startY) > 0.5) {
+        historyStack.push(beforeSnap);
+        if (historyStack.length > MAX_HISTORY) historyStack.shift();
+        redoStack = [];
+        updateHistoryButtons();
+      }
       scheduleSave();
     };
 
@@ -2672,11 +2716,11 @@ function bindItemResize(node, item) {
     event.preventDefault();
     event.stopPropagation();
     setSelectedNode(node);
-    pushHistory();
 
     const startX = event.clientX;
     const startY = event.clientY;
     const startScale = item.scale || 1;
+    const beforeSnap = snapshotState();
 
     const onMove = (moveEvent) => {
       const dx = moveEvent.clientX - startX;
@@ -2689,6 +2733,12 @@ function bindItemResize(node, item) {
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      if (Math.abs(item.scale - startScale) > 0.001) {
+        historyStack.push(beforeSnap);
+        if (historyStack.length > MAX_HISTORY) historyStack.shift();
+        redoStack = [];
+        updateHistoryButtons();
+      }
       scheduleSave();
     };
 
@@ -2709,10 +2759,10 @@ function bindTapeWidthResize(node, item) {
     event.preventDefault();
     event.stopPropagation();
     setSelectedNode(node);
-    pushHistory();
 
     const startX = event.clientX;
     const startWidth = item.width || 130;
+    const beforeSnap = snapshotState();
 
     const onMove = (moveEvent) => {
       const dx = moveEvent.clientX - startX;
@@ -2728,6 +2778,12 @@ function bindTapeWidthResize(node, item) {
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      if (Math.abs(item.width - startWidth) > 0.5) {
+        historyStack.push(beforeSnap);
+        if (historyStack.length > MAX_HISTORY) historyStack.shift();
+        redoStack = [];
+        updateHistoryButtons();
+      }
       scheduleSave();
     };
 
@@ -2748,10 +2804,10 @@ function bindTextWidthResize(node, item) {
     event.preventDefault();
     event.stopPropagation();
     setSelectedNode(node);
-    pushHistory();
 
     const startX = event.clientX;
     const startWidth = item.width || node.getBoundingClientRect().width || 220;
+    const beforeSnap = snapshotState();
 
     const onMove = (moveEvent) => {
       const dx = moveEvent.clientX - startX;
@@ -2763,6 +2819,12 @@ function bindTextWidthResize(node, item) {
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      if (Math.abs(item.width - startWidth) > 0.5) {
+        historyStack.push(beforeSnap);
+        if (historyStack.length > MAX_HISTORY) historyStack.shift();
+        redoStack = [];
+        updateHistoryButtons();
+      }
       scheduleSave();
     };
 
@@ -2853,6 +2915,7 @@ function toItemNode(item) {
     node.textContent = item.text;
   } else if (item.type === "poster") {
     node.classList.add("item-poster");
+    if (item.stickerAsset) node.classList.add("item-sticker-asset");
     if (item.cutout) node.classList.add("cutout");
     const img = document.createElement("img");
     img.alt = item.text;
@@ -3164,7 +3227,6 @@ function rotateSelectedItem() {
     item.rotation = ((Number(item.rotation) || 0) + 15) % 360;
   }
   applyItemTransform(item, selectedNode);
-  updateSelectionToolbar();
   scheduleSave();
 }
 
