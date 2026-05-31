@@ -88,8 +88,9 @@ const VERSION_MIN_OPS = 8;
 const IMAGE_DB_NAME = "journal_app_assets";
 const IMAGE_DB_STORE = "images";
 const IMAGE_DB_VERSION = 1;
-const GRID_SIZE = 12;
-const SNAP_THRESHOLD = 8;
+const GRID_SIZE = 8;
+const GRID_SNAP_THRESHOLD = 3;
+const ALIGN_SNAP_THRESHOLD = 7;
 const DRAG_EDGE_PADDING = 0;
 const pages = [];
 const pageLayers = [];
@@ -2541,16 +2542,21 @@ function getTapeBackground(item) {
   return `repeating-linear-gradient(135deg, ${color}, ${color} 12px, rgba(255,255,255,0.22) 12px, rgba(255,255,255,0.22) 24px)`;
 }
 
-function snapCoordinate(value, targets) {
+function snapCoordinate(value, targets, threshold = ALIGN_SNAP_THRESHOLD) {
   let best = null;
   for (const target of targets) {
     const diff = Math.abs(value - target);
-    if (diff > SNAP_THRESHOLD) continue;
+    if (diff > threshold) continue;
     if (!best || diff < best.diff) {
       best = { value: target, diff };
     }
   }
   return best;
+}
+
+function snapToGrid(value) {
+  const target = Math.round(value / GRID_SIZE) * GRID_SIZE;
+  return Math.abs(value - target) <= GRID_SNAP_THRESHOLD ? target : value;
 }
 
 function getApproxItemSize(item) {
@@ -2570,8 +2576,8 @@ function getApproxItemSize(item) {
   return { width: (item.width || 220) * scale, height: 72 * scale };
 }
 
-function snapPosition(item, x, y, width, height) {
-  if (!snapEnabled) {
+function snapPosition(item, x, y, width, height, options = {}) {
+  if (!snapEnabled || options.disableSnap) {
     hideGuides();
     return {
       x,
@@ -2579,8 +2585,8 @@ function snapPosition(item, x, y, width, height) {
     };
   }
 
-  let nextX = Math.round(x / GRID_SIZE) * GRID_SIZE;
-  let nextY = Math.round(y / GRID_SIZE) * GRID_SIZE;
+  let nextX = snapToGrid(x);
+  let nextY = snapToGrid(y);
   hideGuides();
 
   const pageRect = pageEl.getBoundingClientRect();
@@ -2657,7 +2663,7 @@ function bindItemDrag(node, item) {
         DRAG_EDGE_PADDING,
         rect.height - itemHeight - DRAG_EDGE_PADDING,
       );
-      const snapped = snapPosition(item, rawX, rawY, itemWidth, itemHeight);
+      const snapped = snapPosition(item, rawX, rawY, itemWidth, itemHeight, { disableSnap: moveEvent.shiftKey });
       item.x = snapped.x;
       item.y = snapped.y;
       node.style.left = `${snapped.x}px`;
@@ -3119,7 +3125,7 @@ function autoLayout() {
 
   const pageWidth = pageEl.clientWidth || 780;
   const pageHeight = pageEl.clientHeight || 560;
-  const alignThreshold = Math.max(6, Math.round(GRID_SIZE * 0.8));
+  const alignThreshold = ALIGN_SNAP_THRESHOLD;
   let changed = 0;
   const anchors = [];
 
@@ -3360,9 +3366,14 @@ function toggleSnap() {
 async function removeBackgroundForSelected() {
   const item = getSelectedItem();
   if (!item || item.type !== "poster" || item.locked || !selectedNode) return;
+  const itemId = item.id;
+  const cancelSeq = pendingInsertCancelSeq;
   pushHistory();
   imageStatus.textContent = t("removing_bg");
   const sourceBlob = await resolvePosterBlob(item, selectedNode);
+  if (cancelSeq !== pendingInsertCancelSeq || getSelectedItem()?.id !== itemId) {
+    return;
+  }
   if (!sourceBlob) {
     imageStatus.textContent = t("remove_bg_read_fail");
     return;
@@ -3375,15 +3386,13 @@ async function removeBackgroundForSelected() {
       imageStatus.textContent = t("remove_bg_storage_fail");
       return;
     }
-    const oldRef = item.imageRef || "";
+    if (cancelSeq !== pendingInsertCancelSeq || getSelectedItem()?.id !== itemId) {
+      void deleteImageBlob(ref);
+      return;
+    }
     item.imageRef = ref;
     item.imageUrl = "";
-    item.originalImageUrl = "";
     item.cutout = true;
-
-    if (oldRef && oldRef !== ref && !isImageRefStillUsed(oldRef, item.id)) {
-      void deleteImageBlob(oldRef);
-    }
 
     const img = selectedNode.querySelector("img");
     if (img) {
@@ -3949,7 +3958,7 @@ function bindGlobalEvents() {
     }
     if (event.key.startsWith("Arrow") && selectedNode) {
       event.preventDefault();
-      const step = event.shiftKey ? 10 : 1;
+      const step = event.shiftKey ? 1 : (snapEnabled ? GRID_SIZE : 1);
       if (event.key === "ArrowLeft") nudgeSelected(-step, 0);
       if (event.key === "ArrowRight") nudgeSelected(step, 0);
       if (event.key === "ArrowUp") nudgeSelected(0, -step);
